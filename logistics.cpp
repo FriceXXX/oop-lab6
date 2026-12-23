@@ -4,7 +4,6 @@
 #include <cmath>
 #include <iomanip>
 #include <istream>
-#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -120,9 +119,11 @@ bool LogisticsCommands::updateOrder(Order order) {
 }
 
 bool LogisticsCommands::removeOrder(int id) {
-    if (std::ranges::any_of(store_.deliveries_ | std::views::values, [id](const auto& delivery) {
-            return delivery->ids().order_id == id;
-        })) return false;
+    const auto& deliveries = store_.deliveries_;
+    const bool is_used = std::any_of(deliveries.begin(), deliveries.end(), [id](const auto& entry) {
+        return entry.second->ids().order_id == id;
+    });
+    if (is_used) return false;
     return store_.orders_.erase(id) != 0;
 }
 
@@ -138,9 +139,11 @@ bool LogisticsCommands::updateRoute(Route route) {
 }
 
 bool LogisticsCommands::removeRoute(int id) {
-    if (std::ranges::any_of(store_.deliveries_ | std::views::values, [id](const auto& delivery) {
-            return delivery->ids().route_id == id;
-        })) return false;
+    const auto& deliveries = store_.deliveries_;
+    const bool is_used = std::any_of(deliveries.begin(), deliveries.end(), [id](const auto& entry) {
+        return entry.second->ids().route_id == id;
+    });
+    if (is_used) return false;
     return store_.routes_.erase(id) != 0;
 }
 
@@ -194,38 +197,52 @@ std::optional<DeliveryView> LogisticsQueries::findDelivery(int id) const {
 }
 
 std::vector<Order> LogisticsQueries::orders() const {
-    const auto values = store_.orders_ | std::views::values;
-    return {values.begin(), values.end()};
+    std::vector<Order> result;
+    result.reserve(store_.orders_.size());
+    for (const auto& entry : store_.orders_) {
+        result.push_back(entry.second);
+    }
+    return result;
 }
 
 std::vector<Route> LogisticsQueries::routes() const {
-    const auto values = store_.routes_ | std::views::values;
-    return {values.begin(), values.end()};
+    std::vector<Route> result;
+    result.reserve(store_.routes_.size());
+    for (const auto& entry : store_.routes_) {
+        result.push_back(entry.second);
+    }
+    return result;
 }
 
 std::vector<DeliveryView> LogisticsQueries::select(const SearchCriterion& criterion) const {
     std::vector<DeliveryView> result;
-    for (const auto& delivery : store_.deliveries_ | std::views::values) {
-        if (store_.matches(*delivery, criterion)) result.push_back(store_.view(*delivery));
+    for (const auto& entry : store_.deliveries_) {
+        const Delivery& delivery = *entry.second;
+        if (store_.matches(delivery, criterion)) {
+            result.push_back(store_.view(delivery));
+        }
     }
     return result;
 }
 
 std::size_t LogisticsQueries::count(const SearchCriterion& criterion) const {
-    return static_cast<std::size_t>(std::ranges::count_if(
-        store_.deliveries_ | std::views::values,
-        [&](const auto& delivery) { return store_.matches(*delivery, criterion); }));
+    const auto& deliveries = store_.deliveries_;
+    const auto count = std::count_if(deliveries.begin(), deliveries.end(), [&](const auto& entry) {
+        return store_.matches(*entry.second, criterion);
+    });
+    return static_cast<std::size_t>(count);
 }
 
 DeliveryStats LogisticsQueries::stats(const SearchCriterion& criterion) const {
     DeliveryStats stats{};
-    for (const auto& delivery : store_.deliveries_ | std::views::values) {
-        if (store_.matches(*delivery, criterion)) {
-            const auto& ids = delivery->ids();
-            stats.total_cost += delivery->cost(store_.orders_.at(ids.order_id),
-                                               store_.routes_.at(ids.route_id));
-            ++stats.count;
-        }
+    for (const auto& entry : store_.deliveries_) {
+        const Delivery& delivery = *entry.second;
+        if (!store_.matches(delivery, criterion)) continue;
+
+        const auto& ids = delivery.ids();
+        stats.total_cost += delivery.cost(store_.orders_.at(ids.order_id),
+                                          store_.routes_.at(ids.route_id));
+        ++stats.count;
     }
     if (stats.count != 0) stats.average_cost = stats.total_cost / stats.count;
     return stats;

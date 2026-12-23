@@ -66,8 +66,10 @@ void help(const DeliveryTypes& types, const Criteria& criteria) {
 class Menu {
 public:
     Menu(LogisticsCommands& commands, const LogisticsQueries& queries,
-         const DeliveryTypes& types, const Criteria& criteria)
-        : commands_(commands), queries_(queries), types_(types), criteria_(criteria) {}
+         const DeliveryTypes& types, const Criteria& criteria,
+         const SearchCriterion& list_criterion)
+        : commands_(commands), queries_(queries), types_(types), criteria_(criteria),
+          list_criterion_(list_criterion) {}
 
     void run() {
         help(types_, criteria_);
@@ -98,74 +100,76 @@ private:
             std::cout << "Enter an operation. See help.\n";
             return;
         }
+        int id = 0;
+        if (action == "list") {
+            if (!atEnd(input)) return status(false);
+        } else if (action == "find" || action == "remove") {
+            if (!(input >> id) || !atEnd(input)) return status(false);
+        } else if (action == "add" || action == "edit") {
+            if (!(input >> id)) return status(false);
+        } else {
+            std::cout << "Unknown operation. See help.\n";
+            return;
+        }
+
         if (table == "order") {
-            orders(action, input);
+            orders(action, id, input);
         } else if (table == "route") {
-            routes(action, input);
+            routes(action, id, input);
         } else if (table == "delivery") {
-            deliveries(action, input);
+            deliveries(action, id, input);
         } else {
             std::cout << "Unknown table. See help.\n";
         }
     }
 
-    void orders(const std::string& action, std::istream& input) {
-        if (action == "list" && atEnd(input)) {
+    void orders(const std::string& action, int id, std::istream& input) {
+        if (action == "list") {
             std::ranges::for_each(queries_.orders(), [](const Order& value) { print(value); });
-            return;
-        }
-        Order order{};
-        if (!(input >> order.id)) return status(false);
-        if (action == "find" && atEnd(input)) {
-            if (const auto found = queries_.findOrder(order.id)) print(*found);
+        } else if (action == "find") {
+            if (const auto found = queries_.findOrder(id)) print(*found);
             else std::cout << "Order not found.\n";
-        } else if (action == "remove" && atEnd(input)) {
-            status(commands_.removeOrder(order.id));
-        } else if ((action == "add" || action == "edit")
-                   && (input >> std::quoted(order.customer) >> order.weight_kg) && atEnd(input)) {
+        } else if (action == "remove") {
+            status(commands_.removeOrder(id));
+        } else {
+            Order order{id, {}, 0};
+            if (!(input >> std::quoted(order.customer) >> order.weight_kg) || !atEnd(input)) {
+                return status(false);
+            }
             status(action == "add" ? commands_.createOrder(std::move(order))
                                    : commands_.updateOrder(std::move(order)));
-        } else {
-            status(false);
         }
     }
 
-    void routes(const std::string& action, std::istream& input) {
-        if (action == "list" && atEnd(input)) {
+    void routes(const std::string& action, int id, std::istream& input) {
+        if (action == "list") {
             std::ranges::for_each(queries_.routes(), [](const Route& value) { print(value); });
-            return;
-        }
-        Route route{};
-        if (!(input >> route.id)) return status(false);
-        if (action == "find" && atEnd(input)) {
-            if (const auto found = queries_.findRoute(route.id)) print(*found);
+        } else if (action == "find") {
+            if (const auto found = queries_.findRoute(id)) print(*found);
             else std::cout << "Route not found.\n";
-        } else if (action == "remove" && atEnd(input)) {
-            status(commands_.removeRoute(route.id));
-        } else if ((action == "add" || action == "edit")
-                   && (input >> std::quoted(route.origin) >> std::quoted(route.destination)
-                             >> route.distance_km) && atEnd(input)) {
+        } else if (action == "remove") {
+            status(commands_.removeRoute(id));
+        } else {
+            Route route{id, {}, {}, 0};
+            if (!(input >> std::quoted(route.origin) >> std::quoted(route.destination)
+                        >> route.distance_km) || !atEnd(input)) {
+                return status(false);
+            }
             status(action == "add" ? commands_.createRoute(std::move(route))
                                    : commands_.updateRoute(std::move(route)));
-        } else {
-            status(false);
         }
     }
 
-    void deliveries(const std::string& action, std::istream& input) {
-        if (action == "list" && atEnd(input)) {
-            const auto criterion = criteria_.at("all").read(input);
-            show(queries_.select(*criterion));
-            return;
-        }
-        DeliveryIds ids{};
-        if (!(input >> ids.id)) return status(false);
-        if (action == "find" && atEnd(input)) {
-            if (const auto found = queries_.findDelivery(ids.id)) print(*found);
+    void deliveries(const std::string& action, int id, std::istream& input) {
+        if (action == "list") {
+            show(queries_.select(list_criterion_));
+        } else if (action == "find") {
+            if (const auto found = queries_.findDelivery(id)) print(*found);
             else std::cout << "Delivery not found.\n";
-        } else if (action == "remove" && atEnd(input)) {
-            status(commands_.removeDelivery(ids.id));
-        } else if (action == "add" || action == "edit") {
+        } else if (action == "remove") {
+            status(commands_.removeDelivery(id));
+        } else {
+            DeliveryIds ids{id, 0, 0};
             std::string type;
             if (!(input >> ids.order_id >> ids.route_id >> type)) return status(false);
             const auto factory = types_.find(type);
@@ -177,18 +181,23 @@ private:
             if (!delivery || !atEnd(input)) return status(false);
             status(action == "add" ? commands_.createDelivery(std::move(delivery))
                                    : commands_.updateDelivery(std::move(delivery)));
-        } else {
-            status(false);
         }
     }
 
     void batch(std::istream& input) {
-        std::string action, criterion_name;
+        std::string action;
+        if (!(input >> action)) {
+            std::cout << "Enter an operation. See help.\n";
+            return;
+        }
         long long limit = 0;
-        if (!(input >> action)
-            || (action == "top" && (!(input >> limit) || !std::in_range<std::size_t>(limit)))
-            || !(input >> criterion_name)) {
-            std::cout << "Invalid operation or criterion. See help.\n";
+        if (action == "top" && (!(input >> limit) || !std::in_range<std::size_t>(limit))) {
+            std::cout << "Invalid top limit. See help.\n";
+            return;
+        }
+        std::string criterion_name;
+        if (!(input >> criterion_name)) {
+            std::cout << "Enter a criterion. See help.\n";
             return;
         }
         const auto definition = criteria_.find(criterion_name);
@@ -228,6 +237,7 @@ private:
     const LogisticsQueries& queries_;
     const DeliveryTypes& types_;
     const Criteria& criteria_;
+    const SearchCriterion& list_criterion_;
 };
 }
 
@@ -245,5 +255,6 @@ int main() {
     LogisticsStore store;
     LogisticsCommands commands(store);
     const LogisticsQueries queries(store);
-    Menu(commands, queries, types, criteria).run();
+    const AllDeliveries all_deliveries;
+    Menu(commands, queries, types, criteria, all_deliveries).run();
 }
